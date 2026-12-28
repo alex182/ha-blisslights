@@ -1,0 +1,91 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Which app does your light use?",
+        "menu_options": {
+          "pick_bluetooth": "Blisslights app (Bluetooth)",
+          "tuya_app": "BlissHome app (Wi-Fi): sign in with a QR code",
+          "wifi_manual": "BlissHome app (Wi-Fi): I have the local key"
+        }
+      },
+      "pick_bluetooth": {
+        "title": "Choose your projector",
+        "description": "Close the Blisslights app first: the projector accepts one connection at a time.",
+        "data": { "address": "Projector" }
+      },
+      "bluetooth_login": {
+        "title": "Connect over Bluetooth",
+        "description": "Projector {address}. The values filled in are normally right. The mesh name is the name the projector broadcasts.",
+        "data": {
+          "mesh_name": "Mesh name",
+          "mesh_password": "Mesh password"
+        }
+      },
+      "tuya_app": {
+        "title": "Smart Life account",
+        "description": "Add the light to the Smart Life or Tuya Smart app first; a BlissHome account does not work here. In that app, open Me, then the settings gear, then Account and Security, and copy the User Code.",
+        "data": { "user_code": "User code" }
+      },
+      "tuya_scan": {
+        "title": "Scan with the app",
+        "description": "Scan this code with the Smart Life or Tuya Smart app and confirm there. Then select Submit.",
+        "data": { "qr": "QR code" }
+      },
+      "tuya_device": {
+        "title": "Choose your light",
+        "data": { "device_id": "Light" }
+      },
+      "wifi_manual": {
+        "title": "Connect over Wi-Fi",
+        "description": "Leave the IP address empty to search the network, which takes up to 20 seconds.",
+        "data": {
+          "device_id": "Device ID",
+          "local_key": "Local key",
+          "host": "IP address"
+        }
+      },
+      "reconfigure": {
+        "title": "Update connection",
+        "data": {
+          "mesh_name": "Mesh name",
+          "mesh_password": "Mesh password",
+          "local_key": "Local key",
+          "host": "IP address"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect_ble": "Could not connect. Check that the projector is on and in range, and that the Blisslights app is closed on every phone.",
+      "cannot_connect_wifi": "Could not find or connect to the light. Enter its IP address, and close other apps that control it locally.",
+      "invalid_auth": "The projector rejected the mesh name or password.",
+      "invalid_key": "The light rejected the local key. The key changes each time the light is paired again.",
+      "tuya_login": "Tuya refused the login: {error}",
+      "tuya_unreachable": "Could not reach Tuya. See the log for details."
+    },
+    "abort": {
+      "already_configured": "This light is already set up",
+      "already_in_progress": "This light is already being set up",
+      "no_devices_found": "No lights found. For Bluetooth, check that the projector is on and in range. If it still doesn't show, hold its power button until it flashes 6 times.",
+      "not_supported": "This is not a BlissLights projector",
+      "reconfigure_successful": "Connection updated"
+    }
+  },
+  "entity": {
+    "light": { "laser": { "name": "Laser stars" } },
+    "number": {
+      "rotation_speed": { "name": "Rotation speed" },
+      "timer": { "name": "Timer" }
+    },
+    "select": {
+      "scene": { "name": "Scene" },
+      "theme": { "name": "Theme" }
+    },
+    "switch": {
+      "fading": { "name": "Fading" },
+      "laser": { "name": "Laser stars" },
+      "rotation": { "name": "Rotation" }
+    }
+  }
+}
