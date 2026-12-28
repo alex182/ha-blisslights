@@ -438,7 +438,7 @@ _BLE_SCENE_SCHEMA = vol.Schema(
         vol.Required("green"): _PERCENT,
         vol.Required("blue"): _PERCENT,
         vol.Required("laser"): _PERCENT,
-        vol.Required("rotation"): selector.BooleanSelector(),
+        vol.Required("rotation_speed"): _PERCENT,
         vol.Required("level"): _LEVEL,
         vol.Required("fading_speed"): _PERCENT,
     }
@@ -452,7 +452,7 @@ def _ble_form_values(channels: Channels) -> dict[str, Any]:
         "green": to_percent(channels.green),
         "blue": to_percent(channels.blue),
         "laser": to_percent(channels.laser),
-        "rotation": bool(channels.motor),
+        "rotation_speed": to_percent(channels.motor),
         "level": str(min(max(channels.level, 1), MAX_LEVEL)),
         "fading_speed": to_percent(channels.fade),
     }
@@ -464,7 +464,7 @@ def _ble_scene_values(user_input: Mapping[str, Any]) -> Channels:
         green=to_byte(user_input["green"]),
         blue=to_byte(user_input["blue"]),
         laser=to_byte(user_input["laser"]),
-        motor=255 if user_input["rotation"] else 0,
+        motor=to_byte(user_input["rotation_speed"]),
         level=int(user_input["level"]),
         fade=to_byte(user_input["fading_speed"]),
     )

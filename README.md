@@ -7,7 +7,7 @@ Local control of BlissLights projectors, without the BlissLights apps.
 | Sky Lite 2.0 generation | Blisslights (`com.quhwa.mesh`) | Bluetooth |
 | Sky Lite Evolve | BlissHome (Tuya-based) | Wi-Fi, local |
 
-**Status: 0.3.0, not yet tried on a real projector or in a running Home Assistant.**
+**Status: 0.3.1, not yet tried on a real projector or in a running Home Assistant.**
 The Bluetooth protocol comes from published reverse engineering of the Android
 app. The Evolve mapping comes from the tuya-local project and one owner's probing.
 
@@ -53,7 +53,7 @@ that. If you already know the device ID and local key, choose the manual option.
 | Red, Green, Blue | Separate sliders, 0-100% | |
 | Laser stars | Switch, and a brightness slider | Light with brightness |
 | Fading | Switch, and a speed slider | |
-| Rotation | Switch | Switch and speed |
+| Rotation | Switch, and a speed slider | Switch and speed |
 | Scene / Theme | Built-in scenes and your own | Cosmos, Sky, Space, Ocean, Music and your own |
 | Timer | | Minutes |
 
@@ -67,8 +67,8 @@ Go to Settings > Devices & services > BlissLights and select **Configure** on th
 light. Then choose one of:
 
 - **Save what the light shows now:** set it up with the sliders first, then name it.
-- **Build a scene:** set each colour, the laser, rotation, overall brightness and
-  fading speed.
+- **Build a scene:** set each colour, the laser, rotation speed, overall brightness
+  and fading speed.
 - **Delete scenes.**
 
 Your scenes appear next to the built-in ones in the Scene select and in the light's
@@ -84,6 +84,10 @@ app won't show them.
   speed from 0 to 255; another says the app only sends on or off. If the speed slider
   changes nothing beyond on and off, that's why. Which end is faster isn't known
   either.
+- Rotation speed on Bluetooth projectors is unconfirmed in the same way: one analysis
+  calls the motor value a speed from 0 to 255, the other says the app only sends on or
+  off. Full speed and stopped use the projector's own rotation command, which doesn't
+  interrupt a built-in scene. Speeds in between use manual control, which does.
 - Laser brightness relies on the same channel taking values between off and full.
   An owner's readback showed partial values, but no one has reported dimming it.
 - The Evolve only reports its theme when it changes, so the theme is unknown after

@@ -161,7 +161,7 @@
           "colour": "Colour",
           "brightness": "Colour brightness",
           "laser_brightness": "Laser brightness",
-          "rotation_speed": "Rotation speed"
+          "rotation_speed": "Rotation speed (0% = stopped)"
         }
       },
       "delete": {

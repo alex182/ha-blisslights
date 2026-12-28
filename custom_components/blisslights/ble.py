@@ -356,6 +356,7 @@ class SkyLite:
         self._last_lit: Channels | None = None
         self._last_laser = 255
         self._last_fade = 1
+        self._last_motor = 255
         self._scene: int | None = None
         # A colour set by hand replaces the scene on the projector, but it
         # keeps reporting the old scene id. Remember which one is stale.
@@ -445,7 +446,10 @@ class SkyLite:
             return self._state(Channels(level=channels.level))
 
     async def set_rotation(self, on: bool) -> BleState:
-        """Start or stop the motor."""
+        """Start the motor at its last speed, or stop it."""
+        if on and self._last_motor != 255:
+            return await self.adjust(motor=self._last_motor)
+        # Full speed and stopped have their own command, which keeps a scene going.
         async with self._lock:
             channels = await self._read_lit()
             return self._state(
@@ -488,6 +492,7 @@ class SkyLite:
             self._last_lit = channels
         self._last_laser = channels.laser or self._last_laser
         self._last_fade = channels.fade or self._last_fade
+        self._last_motor = channels.motor or self._last_motor
         stale = self._scene == self._stale_scene
         return BleState(channels, None if stale else self._scene)
 

@@ -37,6 +37,8 @@ BLE_NUMBERS = (
                          icon="mdi:palette"),
     BleNumberDescription(key="laser_brightness", translation_key="laser_brightness",
                          channel="laser", icon="mdi:creation"),
+    BleNumberDescription(key="rotation_speed", translation_key="rotation_speed",
+                         channel="motor", icon="mdi:speedometer"),
     BleNumberDescription(key="fading_speed", translation_key="fading_speed",
                          channel="fade", icon="mdi:brightness-6"),
 )

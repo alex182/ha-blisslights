@@ -327,3 +327,15 @@ def test_scene_values_round_trip():
                                         "motor": 0, "level": 1, "fade": 9})
     (loaded,) = scenes.load({"scenes": [scene.as_dict()]})
     assert loaded == scene and loaded.channels() == ble.Channels(1, 2, 3, 4, 0, 1, 9)
+
+
+def test_rotation_speed_is_kept_when_switched_back_on():
+    async def scenario(device, projector):
+        await projector.adjust(motor=100)
+        assert device.channels[4] == 100
+        await projector.set_rotation(False)
+        assert device.channels[4] == 0
+        await projector.set_rotation(True)
+        assert device.channels[4] == 100
+
+    run(scenario)
