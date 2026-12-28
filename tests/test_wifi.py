@@ -63,3 +63,28 @@ def test_wrong_key_is_reported_as_such():
     ]
     with pytest.raises(wifi.BlissWifiAuthError):
         wifi.probe("host", "id", "key")
+
+
+def test_trace_records_changes_not_every_poll():
+    FakeDevice.results = [{"dps": {"20": True}}, {"dps": {"20": True}}, {"dps": {"20": False}}]
+    projector = wifi.TuyaProjector("host", "id", "key", "3.5")
+    for _ in range(3):
+        projector.read()
+    trace = projector.trace.as_dict()
+    assert trace["counters"]["polls"] == 3
+    assert sum("<- changed" in line for line in trace["recent_events"]) == 2
+
+
+def test_tinytuya_output_never_shows_the_key(caplog):
+    import logging
+
+    wifi.TuyaProjector("host", "id", "supersecretkey01", "3.5")
+    logger = logging.getLogger("tinytuya.core.XenonDevice")
+    caplog.set_level("DEBUG", logger="tinytuya")
+    logger.debug("Status request returned an error, local key %r correct?", "supersecretkey01")
+    logger.debug("Session key negotiate success! session key: %r", b"abc")
+    logger.debug("sending payload with supersecretkey01 inside")
+    logger.debug("decoded results={'dps': {'20': True}}")
+    assert "supersecretkey01" not in caplog.text
+    assert "session key" not in caplog.text
+    assert "**REDACTED**" in caplog.text and "decoded results" in caplog.text

@@ -13,6 +13,7 @@ from typing import Any
 from bleak.exc import BleakError
 
 from . import telink
+from .trace import Trace, short_address
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +58,21 @@ SETTLE_DELAY = 0.3
 SETTLE_ATTEMPTS = 5
 
 _BLE_ERRORS = (BleakError, TimeoutError, OSError, EOFError)
+
+COMMAND_NAMES = {
+    CMD_SCENE: "power/scene",
+    CMD_MOTOR: "rotation",
+    CMD_BRIGHTNESS: "brightness",
+    CMD_QUERY: "query",
+    CMD_MANUAL: "manual",
+    CMD_READ: "read",
+}
+
+
+def describe(params: bytes) -> str:
+    """Name a command for the log."""
+    name = COMMAND_NAMES.get(params[0], f"0x{params[0]:02x}") if params else "empty"
+    return f"{name} {params.hex(' ')}"
 
 type Connect = Callable[[Callable[[Any], None]], Awaitable[Any]]
 
@@ -122,9 +138,15 @@ class TelinkSession:
     """A logged-in connection, reused while busy and dropped when idle."""
 
     def __init__(
-        self, address: str, mesh_name: str, password: str, connect: Connect
+        self,
+        address: str,
+        mesh_name: str,
+        password: str,
+        connect: Connect,
+        trace: Trace | None = None,
     ) -> None:
         """Initialise the session."""
+        self.trace = trace or Trace(_LOGGER, short_address(address))
         self._mac = telink.mac_bytes(address)
         self._login_key = telink.login_key(mesh_name, password)
         self._connect = connect
@@ -161,18 +183,34 @@ class TelinkSession:
                 except _BLE_ERRORS as err:
                     await self._drop()
                     if not reused or not retry:
-                        raise BlissBleError(f"Bluetooth error: {err}") from err
-                    _LOGGER.debug("Connection was stale (%s), reconnecting", err)
+                        raise self._failed(params, err) from err
+                    self.trace.event(
+                        "Connection was stale (%s: %s), reconnecting",
+                        type(err).__name__,
+                        err,
+                        count="reconnects",
+                    )
                 try:
                     return await self._attempt(params, prefix)
                 except _BLE_ERRORS as err:
                     await self._drop()
-                    raise BlissBleError(f"Bluetooth error: {err}") from err
+                    raise self._failed(params, err) from err
             finally:
                 if self._client is not None:
                     self._idle_timer = asyncio.get_running_loop().call_later(
                         IDLE_DISCONNECT, self._start_idle_disconnect
                     )
+
+    def _failed(self, params: bytes, err: BaseException) -> BlissBleError:
+        self.trace.event(
+            "%s failed: %s: %s",
+            describe(params),
+            type(err).__name__,
+            err,
+            level=logging.WARNING,
+            count="errors",
+        )
+        return BlissBleError(f"Bluetooth error: {err or type(err).__name__}")
 
     async def _attempt(self, params: bytes, prefix: bytes | None) -> bytes | None:
         if self._client is None or self._key is None:
@@ -184,23 +222,43 @@ class TelinkSession:
         packet = telink.encode_command(
             self._key, self._mac, self._sequence, MESH_ADDRESS, params
         )
+        self.trace.event(
+            "-> #%d %s", self._sequence, describe(params), count="commands"
+        )
         await self._client.write_gatt_char(CHAR_COMMAND, packet, response=True)
         if prefix is None:
             return None
+        started = time.monotonic()
         try:
             async with asyncio.timeout(RESPONSE_TIMEOUT):
                 while True:
                     reply = await self._replies.get()
                     if reply.startswith(prefix):
+                        self.trace.event(
+                            "<- %s (%d ms)",
+                            reply.hex(" "),
+                            (time.monotonic() - started) * 1000,
+                        )
                         return reply
+                    self.trace.event("<- %s (not the awaited reply)", reply.hex(" "))
         except TimeoutError:
             if self._key is None:
                 raise BleakError("Disconnected while waiting for a reply") from None
+            self.trace.event(
+                "No reply to %s within %.1f s",
+                describe(params),
+                RESPONSE_TIMEOUT,
+                level=logging.INFO,
+                count="timeouts",
+            )
             return None
 
     async def _login(self) -> None:
         await self._drop()
+        self.trace.event("Connecting", count="connections")
+        started = time.monotonic()
         client = await self._connect(self._on_disconnect)
+        self.trace.event("Connected in %d ms", (time.monotonic() - started) * 1000)
         try:
             await client.start_notify(CHAR_NOTIFY, self._on_notify)
             app_rand = os.urandom(8)
@@ -212,14 +270,23 @@ class TelinkSession:
             response = bytes(await client.read_gatt_char(CHAR_PAIR))
             key = telink.session_key(self._login_key, app_rand, response)
             if key is None:
+                self.trace.event(
+                    "Login refused (reply opcode 0x%02x, %d bytes): wrong mesh name "
+                    "or password",
+                    response[0] if response else 0,
+                    len(response),
+                    level=logging.WARNING,
+                    count="login_refused",
+                )
                 raise BlissBleAuthError("The projector rejected the mesh credentials")
+            self.trace.event("Logged in", count="logins")
             self._client, self._key = client, key
             # The app does this too. Some firmware only starts notifying after
             # it, and firmware that doesn't need it may refuse the write.
             try:
                 await client.write_gatt_char(CHAR_NOTIFY, b"\x01", response=True)
             except BleakError as err:
-                _LOGGER.debug("Notify enable write refused: %s", err)
+                self.trace.event("Notify enable write refused: %s", err)
         except BaseException:
             self._client = self._key = None
             await self._disconnect(client)
@@ -229,11 +296,20 @@ class TelinkSession:
         if self._key is None:
             return
         reply = telink.decode_notification(self._key, self._mac, bytes(data))
-        if reply is not None:
-            self._replies.put_nowait(reply)
+        if reply is None:
+            self.trace.event(
+                "Ignored a %d-byte notification that did not decode",
+                len(data),
+                count="bad_notifications",
+            )
+            return
+        self._replies.put_nowait(reply)
 
     def _on_disconnect(self, client: Any) -> None:
         if client is self._client:
+            self.trace.event(
+                "Projector dropped the connection", count="unexpected_disconnects"
+            )
             self._client = self._key = None
 
     async def _drop(self) -> None:
@@ -248,6 +324,7 @@ class TelinkSession:
             await client.disconnect()
         except _BLE_ERRORS as err:
             _LOGGER.debug("Ignoring disconnect error: %s", err)
+
 
     def _cancel_idle(self) -> None:
         if self._idle_timer is not None:
@@ -264,6 +341,8 @@ class TelinkSession:
         if self._lock.locked():
             return  # In use again; that exchange sets a new timer.
         async with self._lock:
+            if self._client is not None:
+                self.trace.event("Disconnecting after %d s idle", IDLE_DISCONNECT)
             await self._drop()
 
 
@@ -273,6 +352,7 @@ class SkyLite:
     def __init__(self, session: TelinkSession) -> None:
         """Initialise the projector."""
         self._session = session
+        self.trace = session.trace
         self._lock = asyncio.Lock()
         self._last_lit: Channels | None = None
         self._last_laser = 255
@@ -300,6 +380,9 @@ class SkyLite:
                 if reply := await self._session.query(prefix, prefix):
                     text = reply[2:].split(b"\x00")[0]
                     self.firmware = text.decode("ascii", "replace").strip() or None
+            self.trace.event(
+                "Device type %s, firmware %s", self.device_type, self.firmware
+            )
 
     async def read(self) -> BleState:
         """Read the full state."""
@@ -312,7 +395,9 @@ class SkyLite:
                 self._scene = config[7]
                 if self._scene != self._stale_scene:
                     self._stale_scene = None
-            return self._state(channels)
+            state = self._state(channels)
+            self.trace.event("State %s, scene %s", channels, state.scene)
+            return state
 
     async def turn_on(
         self,
@@ -323,6 +408,7 @@ class SkyLite:
     ) -> BleState:
         """Turn on, optionally with a scene, colour and brightness level."""
         async with self._lock:
+            self.trace.event("Turn on: rgb=%s level=%s scene=%s", rgb, level, scene)
             channels = await self._read_channels() or Channels()
             if not channels.lit:
                 await self._session.command(bytes((CMD_SCENE, 1, 1)))
@@ -352,6 +438,7 @@ class SkyLite:
             channels = await self._read_channels()
             if channels is None:
                 raise BlissBleError("The projector did not answer")
+            self.trace.event("Turn off: projector is %s", "lit" if channels.lit else "off")
             if channels.lit:
                 # No retry either: if the first one did arrive, a second would
                 # turn it back on.
@@ -412,6 +499,12 @@ class SkyLite:
             channels = await self._read_channels()
             if channels and channels.lit:
                 return channels
+        self.trace.event(
+            "Projector did not report being lit within %.1f s; assuming %s",
+            SETTLE_ATTEMPTS * SETTLE_DELAY,
+            "its last lit state" if self._last_lit else "full brightness",
+            level=logging.WARNING,
+        )
         return self._last_lit or FALLBACK_CHANNELS
 
     async def _send_manual(self, channels: Channels) -> None:
@@ -438,6 +531,15 @@ class SkyLite:
         actual = getattr(channels, field)
         if actual == value or (field == "motor" and bool(actual) == bool(value)):
             return channels
+        self.trace.event(
+            "%s command had no effect (%s is %s, wanted %s); using manual control",
+            COMMAND_NAMES[command],
+            field,
+            actual,
+            value,
+            level=logging.INFO,
+            count="direct_command_fallbacks",
+        )
         channels = replace(channels, **{field: value})
         await self._send_manual(channels)
         return channels

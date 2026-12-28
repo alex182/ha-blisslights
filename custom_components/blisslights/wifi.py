@@ -14,6 +14,8 @@ from typing import Any
 
 import tinytuya
 
+from .trace import SecretFilter, Trace, short_address
+
 _LOGGER = logging.getLogger(__name__)
 
 DP_POWER = "20"
@@ -39,6 +41,9 @@ KNOWN_PRODUCTS = {"jteg9ktrhbxtiicz": "Sky Lite Evolve"}
 PROTOCOLS = ("3.5", "3.4", "3.3")
 
 _ERR_KEY_OR_VERSION = "914"
+
+# tinytuya prints the local key and session keys in its own debug output.
+SECRETS = SecretFilter()
 
 
 class BlissWifiError(Exception):
@@ -94,6 +99,9 @@ class TuyaProjector:
         """Initialise without connecting."""
         self.host = host
         self.protocol = protocol
+        self.trace = Trace(_LOGGER, short_address(device_id))
+        SECRETS.add(local_key)
+        SECRETS.attach("tinytuya")
         self._device_id = device_id
         self._local_key = local_key
         self._device: tinytuya.Device | None = None
@@ -103,7 +111,12 @@ class TuyaProjector:
     def read(self) -> dict[str, Any]:
         """Read all data points."""
         with self._lock:
+            before = dict(self._dps)
             result = self._call("status")
+            self.trace.counters["polls"] += 1
+            if self._dps != before:
+                changed = {k: v for k, v in self._dps.items() if before.get(k) != v}
+                self.trace.event("<- changed %s", changed)
             if not self._dps:
                 raise BlissWifiError(f"The projector returned no data: {result}")
             return dict(self._dps)
@@ -111,6 +124,7 @@ class TuyaProjector:
     def write(self, values: dict[str, Any]) -> dict[str, Any]:
         """Set data points and return the expected state."""
         with self._lock:
+            self.trace.event("-> set %s", values, count="writes")
             self._call("set_multiple_values", values)
             self._dps.update(values)
             return dict(self._dps)
@@ -127,6 +141,10 @@ class TuyaProjector:
 
     def _call(self, method: str, *args: Any) -> Any:
         if self._device is None:
+            self.trace.event(
+                "Connecting to %s with protocol %s", self.host, self.protocol,
+                count="connections",
+            )
             self._device = tinytuya.Device(
                 self._device_id,
                 self.host,
@@ -141,12 +159,20 @@ class TuyaProjector:
             result = getattr(self._device, method)(*args)
         except Exception as err:
             self._close()
+            self.trace.event(
+                "%s raised %s: %s", method, type(err).__name__, err,
+                level=logging.WARNING, count="errors",
+            )
             raise BlissWifiError(f"{type(err).__name__}: {err}") from err
         if isinstance(result, dict):
             if code := result.get("Err"):
                 self._close()
                 error = (
                     BlissWifiAuthError if code == _ERR_KEY_OR_VERSION else BlissWifiError
+                )
+                self.trace.event(
+                    "%s returned error %s: %s", method, code, result.get("Error"),
+                    level=logging.WARNING, count="errors",
                 )
                 raise error(result.get("Error", code))
             # Changes made elsewhere can arrive in place of the answer and hold
@@ -159,12 +185,15 @@ class TuyaProjector:
 def discover(device_id: str) -> tuple[str, str] | None:
     """Find a projector's address and protocol from its network broadcasts."""
     try:
+        _LOGGER.debug("Searching the network for %s", short_address(device_id))
         found = tinytuya.find_device(device_id)
     except Exception as err:  # noqa: BLE001 - discovery is best effort
         _LOGGER.debug("Discovery failed: %s", err)
         return None
     if not found or not found.get("ip"):
+        _LOGGER.debug("No broadcast from %s", short_address(device_id))
         return None
+    _LOGGER.debug("Found at %s, protocol %s", found["ip"], found.get("version"))
     return found["ip"], str(found.get("version") or "")
 
 
@@ -185,7 +214,7 @@ def probe(
         try:
             return host, protocol, projector.read()
         except BlissWifiError as err:
-            _LOGGER.debug("Protocol %s failed: %s", protocol, err)
+            _LOGGER.debug("%s: protocol %s failed: %s", host, protocol, err)
             if error is None or isinstance(err, BlissWifiAuthError):
                 error = err
         finally:

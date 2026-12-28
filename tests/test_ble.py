@@ -250,3 +250,37 @@ def test_idle_disconnect(monkeypatch):
         assert len(device.connections) == 2
 
     run(scenario)
+
+
+def test_logs_explain_what_happened_without_secrets(caplog):
+    caplog.set_level("DEBUG")
+
+    async def scenario(device, projector):
+        await projector.identify()
+        await projector.turn_off()
+        await projector.turn_on(rgb=(1, 2, 3))
+        trace = projector.trace.as_dict()
+        assert trace["counters"]["logins"] == 1
+        assert trace["counters"]["commands"] >= 5
+        assert any("Turn off: projector is lit" in line for line in trace["recent_events"])
+        assert any("-> #" in line and "manual" in line for line in trace["recent_events"])
+
+    run(scenario)
+    text = caplog.text
+    assert "Logged in" in text and "<- 48" in text
+    login_key = telink.login_key(NAME, PASSWORD)
+    for secret in (NAME, login_key.hex(), login_key.hex(" "), ADDRESS):
+        assert secret not in text
+
+
+def test_refused_login_is_logged_as_a_warning(caplog):
+    device = FakeProjector()
+
+    async def main():
+        projector = make(device, "nope")
+        with pytest.raises(BlissBleAuthError):
+            await projector.read()
+        assert "Login refused" in projector.trace.last_error
+
+    asyncio.run(main())
+    assert any(r.levelname == "WARNING" and "Login refused" in r.getMessage() for r in caplog.records)

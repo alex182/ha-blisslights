@@ -39,6 +39,7 @@ from .const import (
     REFRESH_DELAY_SECONDS,
     WIFI_POLL_SECONDS,
 )
+from .trace import Trace, short_address
 from .wifi import BlissWifiAuthError, BlissWifiError, TuyaProjector, discover
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,15 +47,25 @@ _LOGGER = logging.getLogger(__name__)
 type BlissConfigEntry = ConfigEntry[BleCoordinator | WifiCoordinator]
 
 
-def ble_connector(hass: HomeAssistant, address: str) -> Connect:
+def ble_connector(
+    hass: HomeAssistant, address: str, trace: Trace | None = None
+) -> Connect:
     """Return a function that connects through Home Assistant's Bluetooth."""
 
     async def connect(on_disconnect: Callable[[Any], None]) -> BleakClient:
         device = bluetooth.async_ble_device_from_address(hass, address, connectable=True)
         if device is None:
+            if trace:
+                trace.event(
+                    "No connectable adapter or proxy can see the projector",
+                    level=logging.WARNING,
+                    count="not_in_range",
+                )
             raise BlissBleError(
                 "The projector is not in Bluetooth range, or a phone is connected to it"
             )
+        if trace and (info := bluetooth.async_last_service_info(hass, address, True)):
+            trace.event("Connecting via %s, RSSI %s dBm", info.source, info.rssi)
         return await establish_connection(
             BleakClient, device, address, disconnected_callback=on_disconnect
         )
@@ -101,12 +112,14 @@ class BleCoordinator(BlissCoordinator[BleState]):
         """Initialise the coordinator."""
         super().__init__(hass, entry, BLE_POLL_SECONDS)
         address = entry.data[CONF_ADDRESS]
+        trace = Trace(logging.getLogger(f"{__package__}.ble"), short_address(address))
         self.projector = SkyLite(
             TelinkSession(
                 address,
                 entry.data[CONF_MESH_NAME],
                 entry.data[CONF_MESH_PASSWORD],
-                ble_connector(hass, address),
+                ble_connector(hass, address, trace),
+                trace,
             )
         )
 
@@ -157,7 +170,12 @@ class WifiCoordinator(BlissCoordinator[dict[str, Any]]):
             )
             if found is None or found[0] == self.projector.host:
                 raise UpdateFailed(str(err)) from err
-            _LOGGER.info("Projector moved to %s", found[0])
+            self.projector.trace.event(
+                "Not reachable at %s; found again at %s",
+                self.projector.host,
+                found[0],
+                level=logging.INFO,
+            )
             self.projector.host = found[0]
             self.hass.config_entries.async_update_entry(
                 self.config_entry,

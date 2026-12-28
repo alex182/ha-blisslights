@@ -7,7 +7,7 @@ Local control of BlissLights projectors, without the BlissLights apps.
 | Sky Lite 2.0 generation | Blisslights (`com.quhwa.mesh`) | Bluetooth |
 | Sky Lite Evolve | BlissHome (Tuya-based) | Wi-Fi, local |
 
-**Status: 0.1.0, not yet tried on a real projector or in a running Home Assistant.**
+**Status: 0.2.0, not yet tried on a real projector or in a running Home Assistant.**
 The Bluetooth protocol comes from published reverse engineering of the Android
 app. The Evolve mapping comes from the tuya-local project and one owner's probing.
 
@@ -64,8 +64,38 @@ that. If you already know the device ID and local key, choose the manual option.
 - The Evolve only reports its theme when it changes, so the theme is unknown after
   a restart.
 
-If something doesn't work, open an issue with the file from **Download diagnostics**
-on the device page. Keys and addresses are removed from it.
+## Debugging
+
+Both files below can be downloaded from Settings > Devices & services > BlissLights.
+
+**Diagnostics** (⋮ on the light > **Download diagnostics**) works without any
+setup. It holds:
+- the last 150 events, such as connections, logins, each command and reply, and
+  timeouts;
+- counters, the last error and the current state;
+- for Bluetooth, which adapter or proxy saw the projector and at what signal
+  strength.
+
+**Debug log** has everything from setup onward:
+1. On the integration page, select **Enable debug logging**.
+2. Reproduce the problem.
+3. Select **Disable debug logging**. Home Assistant then downloads the log.
+
+To include the Tuya library's low-level Wi-Fi output, add this to
+`configuration.yaml` and restart:
+
+```yaml
+logger:
+  logs:
+    tinytuya: debug
+```
+
+Neither file contains the mesh name, mesh password, local key or session keys.
+Addresses and device IDs are cut to their last few characters. Lines where the Tuya
+library prints keys are dropped.
+
+If something doesn't work, open an issue and attach the diagnostics file and, if
+you can, the debug log.
 
 ## Credits
 
