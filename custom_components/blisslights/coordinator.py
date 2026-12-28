@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict
-from datetime import timedelta
+from dataclasses import asdict, replace
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -14,18 +15,25 @@ from bleak_retry_connector import establish_connection
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, CONF_HOST
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import (
+    ConfigEntryError,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers.debounce import Debouncer
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from . import scenes
+from . import ramp, scenes
 from .ble import (
     DEVICE_TYPE_STRIP,
+    FALLBACK_CHANNELS,
     SCENE_IDS,
     SCENES,
     BleState,
     BlissBleError,
+    Channels,
     Connect,
     SkyLite,
     TelinkSession,
@@ -62,6 +70,7 @@ from .wifi import (
     THEMES,
     BlissWifiAuthError,
     BlissWifiError,
+    Colour,
     TuyaProjector,
     discover,
 )
@@ -125,6 +134,10 @@ class BlissCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
             ),
         )
         self.custom_scenes = scenes.load(entry.options)
+        self._ramp_task: asyncio.Task[None] | None = None
+
+    # Seconds between ramp steps. Bluetooth needs a read and a write each time.
+    ramp_interval = 2.0
 
     @property
     def builtin_scenes(self) -> list[str]:
@@ -152,14 +165,86 @@ class BlissCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
         """Show a scene, turning the light on if needed."""
         raise NotImplementedError
 
-    async def async_apply(self, change: Awaitable[_DataT]) -> None:
-        """Run a command, show its result now and confirm it shortly after."""
+    async def async_apply(
+        self, change: Awaitable[_DataT], *, from_ramp: bool = False
+    ) -> None:
+        """Run a command, show its result now and confirm it shortly after.
+
+        Any change made by hand stops a ramp that is running.
+        """
+        if not from_ramp:
+            self.cancel_ramp()
         try:
             data = await change
         except (BlissBleError, BlissWifiError) as err:
             raise HomeAssistantError(str(err)) from err
         self.async_set_updated_data(data)
         await self.async_request_refresh()
+
+    @property
+    def trace(self) -> Trace:
+        """Return the device's trace."""
+        return self.projector.trace
+
+    @callback
+    def cancel_ramp(self) -> None:
+        """Stop a running ramp."""
+        if self._ramp_task is not None and not self._ramp_task.done():
+            self._ramp_task.cancel()
+            self.trace.event("Ramp stopped")
+        self._ramp_task = None
+
+    def _ramp_base(self, scene: str | None) -> tuple[Any, float]:
+        """Return the look to scale and the factor to start from."""
+        raise NotImplementedError
+
+    def _ramp_step(self, base: Any, factor: float) -> Awaitable[_DataT]:
+        raise NotImplementedError
+
+    def _ramp_off(self) -> Awaitable[_DataT]:
+        raise NotImplementedError
+
+    def _scene_values(self, scene: str) -> scenes.CustomScene:
+        if (custom := self.custom_scene(scene)) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_scene",
+                translation_placeholders={"name": scene},
+            )
+        return custom
+
+    async def async_ramp(
+        self, duration: float, brightness: int, scene: str | None = None
+    ) -> None:
+        """Change the brightness gradually; 0 ends with the light off."""
+        self.cancel_ramp()
+        base, start = self._ramp_base(scene)
+        steps = ramp.factors(start, brightness / 100, duration, self.ramp_interval)
+        interval = duration / max(1, len(steps) - 1)
+        self.trace.event(
+            "Ramp from %d%% to %d%% over %d s in %d steps%s",
+            start * 100,
+            brightness,
+            duration,
+            len(steps),
+            f" with {scene}" if scene else "",
+        )
+        self._ramp_task = self.config_entry.async_create_background_task(
+            self.hass, self._run_ramp(base, steps, interval), f"{DOMAIN} ramp"
+        )
+
+    async def _run_ramp(self, base: Any, steps: list[float], interval: float) -> None:
+        loop = asyncio.get_running_loop()
+        try:
+            for index, factor in enumerate(steps):
+                if index:
+                    await asyncio.sleep(max(0.0, next_step - loop.time()))
+                next_step = loop.time() + interval
+                change = self._ramp_off() if factor <= 0 else self._ramp_step(base, factor)
+                await self.async_apply(change, from_ramp=True)
+            self.trace.event("Ramp finished")
+        except HomeAssistantError as err:
+            self.trace.event("Ramp stopped by an error: %s", err, level=logging.WARNING)
 
     async def async_close(self) -> None:
         """Release the connection."""
@@ -172,6 +257,8 @@ class BleCoordinator(BlissCoordinator[BleState]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator."""
         super().__init__(hass, entry, BLE_POLL_SECONDS)
+        self.sleep_ends: datetime | None = None
+        self._sleep_unsub: CALLBACK_TYPE | None = None
         address = entry.data[CONF_ADDRESS]
         trace = Trace(logging.getLogger(f"{__package__}.ble"), short_address(address))
         self.projector = SkyLite(
@@ -214,6 +301,46 @@ class BleCoordinator(BlissCoordinator[BleState]):
         else:
             raise HomeAssistantError(f"Unknown scene: {name}")
 
+    def _ramp_base(self, scene: str | None) -> tuple[Channels, float]:
+        lit = self.data is not None and self.data.channels.lit
+        if scene:
+            return self._scene_values(scene).channels(), 1.0 if lit else 0.0
+        if lit:
+            return self.data.channels, 1.0
+        return self.projector.last_lit or FALLBACK_CHANNELS, 0.0
+
+    def _ramp_step(self, base: Channels, factor: float) -> Awaitable[BleState]:
+        return self.projector.apply_channels(ramp.scale_channels(base, factor))
+
+    def _ramp_off(self) -> Awaitable[BleState]:
+        return self.projector.turn_off()
+
+    @callback
+    def async_set_sleep(self, ends: datetime | None) -> None:
+        """Turn the projector off at this time; None cancels."""
+        if self._sleep_unsub is not None:
+            self._sleep_unsub()
+            self._sleep_unsub = None
+        self.sleep_ends = ends
+        if ends is not None:
+            self._sleep_unsub = async_track_point_in_utc_time(
+                self.hass, self._async_sleep_expired, ends
+            )
+            self.trace.event("Sleep timer set for %s", ends.isoformat())
+        self.async_update_listeners()
+
+    async def _async_sleep_expired(self, _now: datetime) -> None:
+        self._sleep_unsub = None
+        self.sleep_ends = None
+        self.trace.event("Sleep timer ended; turning off", level=logging.INFO)
+        try:
+            await self.async_apply(self.projector.turn_off())
+        except HomeAssistantError as err:
+            self.trace.event(
+                "Sleep timer could not turn off: %s", err, level=logging.WARNING
+            )
+            self.async_update_listeners()
+
     async def _async_setup(self) -> None:
         try:
             await self.projector.identify()
@@ -230,6 +357,10 @@ class BleCoordinator(BlissCoordinator[BleState]):
 
     async def async_close(self) -> None:
         """Release the connection."""
+        self.cancel_ramp()
+        if self._sleep_unsub is not None:
+            self._sleep_unsub()
+            self._sleep_unsub = None
         await self.projector.close()
 
 
@@ -331,8 +462,40 @@ class WifiCoordinator(BlissCoordinator[dict[str, Any]]):
             self.hass.async_add_executor_job(self.projector.write, values)
         )
 
+    # The light answers quickly, so steps can be closer together.
+    ramp_interval = 1.0
+
+    def _ramp_base(self, scene: str | None) -> tuple[dict[str, Any], float]:
+        data = self.data or {}
+        if scene:
+            values = dict(self._scene_values(scene).values)
+        else:
+            values = {p: data[p] for p in WIFI_SCENE_POINTS if p in data}
+        if DP_COLOUR not in values and DP_LASER_BRIGHTNESS not in values:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="nothing_to_dim"
+            )
+        return values, 1.0 if data.get(DP_POWER) else 0.0
+
+    def _ramp_step(self, base: dict[str, Any], factor: float) -> Awaitable[dict[str, Any]]:
+        values: dict[str, Any] = {DP_POWER: True, **base}
+        if DP_MODE in self.data:
+            values[DP_MODE] = MODE_COLOUR
+        if colour := Colour.decode(base.get(DP_COLOUR)):
+            level = ramp.scale_level(colour.brightness, factor, 1, 255)
+            values[DP_COLOUR] = replace(colour, brightness=level).encode()
+        if isinstance(laser := base.get(DP_LASER_BRIGHTNESS), int):
+            values[DP_LASER_BRIGHTNESS] = ramp.scale_level(laser, factor, 10, 1000)
+        return self.hass.async_add_executor_job(self.projector.write, values)
+
+    def _ramp_off(self) -> Awaitable[dict[str, Any]]:
+        return self.hass.async_add_executor_job(
+            self.projector.write, {DP_POWER: False}
+        )
+
     async def async_close(self) -> None:
         """Release the connection."""
+        self.cancel_ramp()
         await self.hass.async_add_executor_job(self.projector.close)
 
 

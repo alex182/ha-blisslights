@@ -107,6 +107,9 @@
       },
       "fading_speed": {
         "name": "Fading speed"
+      },
+      "sleep_timer": {
+        "name": "Sleep timer"
       }
     },
     "select": {
@@ -187,6 +190,73 @@
         "1": "Low",
         "2": "Medium",
         "3": "High"
+      }
+    }
+  },
+  "exceptions": {
+    "light_off": {
+      "message": "Turn the light on first, then save it."
+    },
+    "name_missing": {
+      "message": "Enter a scene name."
+    },
+    "name_taken": {
+      "message": "A scene called {name} already exists. Set replace to overwrite it."
+    },
+    "unknown_scene": {
+      "message": "There is no saved scene called {name}."
+    },
+    "not_loaded": {
+      "message": "The light isn't connected right now."
+    },
+    "no_target": {
+      "message": "Choose a BlissLights light."
+    },
+    "nothing_to_dim": {
+      "message": "This light has no colour or laser brightness to ramp."
+    }
+  },
+  "services": {
+    "save_scene": {
+      "name": "Save scene",
+      "description": "Saves what the light shows now as one of your scenes.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name of the scene."
+        },
+        "replace": {
+          "name": "Replace",
+          "description": "Overwrite a saved scene with the same name."
+        }
+      }
+    },
+    "delete_scene": {
+      "name": "Delete scene",
+      "description": "Deletes one of your saved scenes.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name of the scene to delete."
+        }
+      }
+    },
+    "ramp": {
+      "name": "Ramp brightness",
+      "description": "Fades the colour and laser brightness up or down over time. Changing the light any other way stops it.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "How long the ramp takes."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Where it ends, compared with the look it ramps. 0% ends with the light off."
+        },
+        "scene": {
+          "name": "Scene",
+          "description": "One of your saved scenes to ramp to. Leave empty to use what the light shows now, or showed last."
+        }
       }
     }
   }

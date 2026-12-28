@@ -7,7 +7,7 @@ Local control of BlissLights projectors, without the BlissLights apps.
 | Sky Lite 2.0 generation | Blisslights (`com.quhwa.mesh`) | Bluetooth |
 | Sky Lite Evolve | BlissHome (Tuya-based) | Wi-Fi, local |
 
-**Status: 0.3.1, not yet tried on a real projector or in a running Home Assistant.**
+**Status: 0.4.0, not yet tried on a real projector or in a running Home Assistant.**
 The Bluetooth protocol comes from published reverse engineering of the Android
 app. The Evolve mapping comes from the tuya-local project and one owner's probing.
 
@@ -55,7 +55,7 @@ that. If you already know the device ID and local key, choose the manual option.
 | Fading | Switch, and a speed slider | |
 | Rotation | Switch, and a speed slider | Switch and speed |
 | Scene / Theme | Built-in scenes and your own | Cosmos, Sky, Space, Ocean, Music and your own |
-| Timer | | Minutes |
+| Timer | Sleep timer in minutes, run by Home Assistant | Minutes, run by the light |
 
 Overall brightness on Bluetooth projectors has 3 steps, so the light's brightness
 slider jumps between low, medium and high. For finer control, use the colour and
@@ -74,6 +74,69 @@ light. Then choose one of:
 Your scenes appear next to the built-in ones in the Scene select and in the light's
 effects. They're stored in Home Assistant, not on the projector, so the Blisslights
 app won't show them.
+
+## Sleep timer (Bluetooth)
+
+Set **Sleep timer** to a number of minutes and Home Assistant turns the projector off
+when it reaches 0. Set it to 0 to cancel. It keeps counting through a Home Assistant
+restart. If Home Assistant is down when the timer ends, the projector is turned off
+when Home Assistant comes back.
+
+## Actions for automations
+
+All three target a BlissLights light.
+
+**Save scene** saves what the light shows now. Set `replace` to overwrite a scene with
+the same name.
+
+```yaml
+action: blisslights.save_scene
+target:
+  entity_id: light.sky_lite
+data:
+  name: Reading
+```
+
+**Delete scene** deletes one of your scenes by name.
+
+**Ramp brightness** fades the colour and laser levels to a brightness over a set
+time.
+- If the light is off, it starts from dark.
+- If you give a scene, the ramp shows that scene. If the light is already on, it
+  switches to the scene first.
+- 0% ends with the light off.
+- Changing the light any other way stops the ramp.
+
+Wake-up over 20 minutes:
+
+```yaml
+action: blisslights.ramp
+target:
+  entity_id: light.sky_lite
+data:
+  duration: "00:20:00"
+  brightness: 100
+  scene: Sunrise glow
+```
+
+Wind-down over 30 minutes, ending off:
+
+```yaml
+action: blisslights.ramp
+target:
+  entity_id: light.sky_lite
+data:
+  duration: "00:30:00"
+  brightness: 0
+```
+
+Bluetooth ramps take a step every 2 seconds, and Wi-Fi ramps every second. Each ramp
+has at most 100 steps.
+
+Bluetooth ramps dim the colour and laser levels rather than overall brightness, which
+only has 3 steps. Scenes can be ramped, but built-in scenes like Ocean can't, because
+their colours are animated by the projector. Wi-Fi ramps change colour and laser
+brightness. Wi-Fi lights can't go fully dark, so ramps to 0% turn them off at the end.
 
 ## Known limits
 

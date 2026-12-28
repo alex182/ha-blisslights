@@ -8,8 +8,6 @@ import logging
 import re
 from typing import Any
 
-import voluptuous as vol
-
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_discovered_service_info,
@@ -51,7 +49,15 @@ from .const import (
 from .coordinator import ble_connector
 from .telink import VENDOR_ID
 from .tuya_cloud import TuyaLoginError, fetch_devices, request_qr_code
-from .scenes import CONF_SCENES, CustomScene, load, to_byte, to_percent
+from .schema import vol
+from .scenes import (
+    CONF_SCENES,
+    CustomScene,
+    check_name,
+    load,
+    to_byte,
+    to_percent,
+)
 from .wifi import (
     DP_COLOUR,
     DP_COLOUR_MODE,
@@ -545,14 +551,8 @@ class BlissOptionsFlow(OptionsFlow):
         return self.async_show_menu(step_id="init", menu_options=options)
 
     def _check_name(self, name: str) -> str | None:
-        name = name.strip()
-        if not name:
-            return "name_missing"
-        builtin = SCENE_IDS if self._is_ble else [*THEMES, EFFECT_MUSIC]
-        taken = {*builtin, *(scene.name for scene in self._scenes)}
-        if name.casefold() in {item.casefold() for item in taken}:
-            return "name_taken"
-        return None
+        builtin = list(SCENE_IDS) if self._is_ble else [*THEMES, EFFECT_MUSIC]
+        return check_name(name, builtin, self._scenes)
 
     def _save(self, scenes: list[CustomScene]) -> ConfigFlowResult:
         return self.async_create_entry(

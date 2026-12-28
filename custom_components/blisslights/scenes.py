@@ -47,3 +47,27 @@ def to_byte(percent: float) -> int:
 def to_percent(value: int) -> int:
     """Convert 0-255 to 0-100 %."""
     return round(value * 100 / 255)
+
+
+def check_name(
+    name: str,
+    builtin: list[str],
+    existing: list[CustomScene],
+    *,
+    replace: bool = False,
+) -> str | None:
+    """Return an error key if the name can't be used."""
+    name = name.strip()
+    if not name:
+        return "name_missing"
+    if name.casefold() in {item.casefold() for item in builtin}:
+        return "name_taken"
+    if not replace and name.casefold() in {s.name.casefold() for s in existing}:
+        return "name_taken"
+    return None
+
+
+def with_scene(existing: list[CustomScene], scene: CustomScene) -> list[CustomScene]:
+    """Add a scene, replacing one with the same name."""
+    kept = [s for s in existing if s.name.casefold() != scene.name.casefold()]
+    return [*kept, scene]

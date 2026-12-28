@@ -368,6 +368,11 @@ class SkyLite:
         """Disconnect."""
         await self._session.close()
 
+    @property
+    def last_lit(self) -> Channels | None:
+        """Return the channels the last time anything was lit."""
+        return self._last_lit
+
     async def identify(self) -> None:
         """Read the device type and firmware version once."""
         async with self._lock:
