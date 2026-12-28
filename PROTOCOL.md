@@ -45,8 +45,15 @@ The keystream is `E(key, 00 | nonce | 0...)`.
 `42` and `43` are tried first because they shouldn't interrupt a scene. The result is
 read back, and `47` is used if they had no effect.
 
-For `fade`, one source says the app sends 0 or 1; the other uses 0 to 255. This
-integration sends 1, or the last non-zero value it has read.
+For `fade`, one source says the app sends 0 or 1; the other calls it a breathing
+rate from 0 to 255. The fading switch sends the last non-zero value, or 1. The speed
+slider sends 0 to 255.
+
+R, G, B and laser are raw 0-255 values. One source says the app only sends 0 or 255;
+the other says its sliders pass 0-255 through, and an owner read back partial values.
+
+Your own scenes are stored in Home Assistant and sent as `47`. The projector's DIY
+slots (`40 <10-19> ...`, scenes 10-19) are not used.
 
 ## Wi-Fi (BlissHome app)
 

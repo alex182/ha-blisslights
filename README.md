@@ -7,7 +7,7 @@ Local control of BlissLights projectors, without the BlissLights apps.
 | Sky Lite 2.0 generation | Blisslights (`com.quhwa.mesh`) | Bluetooth |
 | Sky Lite Evolve | BlissHome (Tuya-based) | Wi-Fi, local |
 
-**Status: 0.2.0, not yet tried on a real projector or in a running Home Assistant.**
+**Status: 0.3.0, not yet tried on a real projector or in a running Home Assistant.**
 The Bluetooth protocol comes from published reverse engineering of the Android
 app. The Evolve mapping comes from the tuya-local project and one owner's probing.
 
@@ -49,18 +49,43 @@ that. If you already know the device ID and local key, choose the manual option.
 
 | | Bluetooth | Wi-Fi |
 |---|---|---|
-| Light | On/off, colour, 3 brightness levels, scenes as effects | On/off, colour, white, brightness, themes and Music as effects |
-| Laser stars | Switch | Light with brightness |
+| Light | On/off, colour, overall brightness, scenes as effects | On/off, colour, white, brightness, themes and scenes as effects |
+| Red, Green, Blue | Separate sliders, 0-100% | |
+| Laser stars | Switch, and a brightness slider | Light with brightness |
+| Fading | Switch, and a speed slider | |
 | Rotation | Switch | Switch and speed |
-| Fading | Switch | |
-| Scene / Theme | 8 scenes, 10 DIY slots | Cosmos, Sky, Space, Ocean |
+| Scene / Theme | Built-in scenes and your own | Cosmos, Sky, Space, Ocean, Music and your own |
 | Timer | | Minutes |
+
+Overall brightness on Bluetooth projectors has 3 steps, so the light's brightness
+slider jumps between low, medium and high. For finer control, use the colour and
+laser sliders.
+
+## Your own scenes
+
+Go to Settings > Devices & services > BlissLights and select **Configure** on the
+light. Then choose one of:
+
+- **Save what the light shows now:** set it up with the sliders first, then name it.
+- **Build a scene:** set each colour, the laser, rotation, overall brightness and
+  fading speed.
+- **Delete scenes.**
+
+Your scenes appear next to the built-in ones in the Scene select and in the light's
+effects. They're stored in Home Assistant, not on the projector, so the Blisslights
+app won't show them.
 
 ## Known limits
 
 - Bluetooth state is read every 2 minutes, so changes made with the projector's
   button take that long to show.
-- Setting a colour stops the running scene.
+- Setting a colour, or any of the sliders, stops the running built-in scene.
+- Fading speed is unconfirmed. One analysis of the app says the projector takes a
+  speed from 0 to 255; another says the app only sends on or off. If the speed slider
+  changes nothing beyond on and off, that's why. Which end is faster isn't known
+  either.
+- Laser brightness relies on the same channel taking values between off and full.
+  An owner's readback showed partial values, but no one has reported dimming it.
 - The Evolve only reports its theme when it changes, so the theme is unknown after
   a restart.
 

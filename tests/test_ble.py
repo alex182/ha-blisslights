@@ -284,3 +284,46 @@ def test_refused_login_is_logged_as_a_warning(caplog):
 
     asyncio.run(main())
     assert any(r.levelname == "WARNING" and "Login refused" in r.getMessage() for r in caplog.records)
+
+
+def test_no_diy_slots_offered():
+    assert all(scene < 10 for scene in ble.SCENES)
+    assert "DIY 1" not in ble.SCENE_IDS
+
+
+def test_each_colour_laser_and_fade_speed_set_separately():
+    async def scenario(device, projector):
+        await projector.adjust(red=128)
+        await projector.adjust(laser=64)
+        await projector.adjust(fade=200)
+        assert device.channels == [128, 20, 30, 64, 255, 3, 200]
+        await projector.set_fading(False)
+        await projector.set_fading(True)
+        assert device.channels[6] == 200  # Back to the speed it had
+        with pytest.raises(BlissBleOffError):
+            await projector.adjust(red=0, green=0, blue=0, laser=0)
+
+    run(scenario)
+
+
+def test_own_scene_turns_on_and_shows_exact_values():
+    async def scenario(device, projector):
+        await projector.turn_off()
+        target = ble.Channels(200, 0, 100, 50, 0, 2, 30)
+        state = await projector.apply_channels(target)
+        assert device.on and device.channels == list(target.command()[1:])
+        assert state.channels == target and state.scene is None
+
+    run(scenario)
+
+
+def test_scene_values_round_trip():
+    from blisslights import scenes
+
+    assert [scenes.to_byte(p) for p in (0, 50, 100)] == [0, 128, 255]
+    assert [scenes.to_percent(b) for b in (0, 128, 255)] == [0, 50, 100]
+    assert all(scenes.to_byte(scenes.to_percent(b)) in (b - 1, b, b + 1) for b in range(256))
+    scene = scenes.CustomScene("Calm", {"red": 1, "green": 2, "blue": 3, "laser": 4,
+                                        "motor": 0, "level": 1, "fade": 9})
+    (loaded,) = scenes.load({"scenes": [scene.as_dict()]})
+    assert loaded == scene and loaded.channels() == ble.Channels(1, 2, 3, 4, 0, 1, 9)

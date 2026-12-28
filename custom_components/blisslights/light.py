@@ -12,7 +12,7 @@ from homeassistant.components.light import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .ble import MAX_LEVEL, SCENE_IDS, SCENES
+from .ble import MAX_LEVEL, SCENE_IDS
 from .coordinator import BleCoordinator, BlissConfigEntry, WifiCoordinator
 from .entity import BleEntity, WifiEntity
 from .wifi import (
@@ -22,13 +22,7 @@ from .wifi import (
     DP_LASER_BRIGHTNESS,
     DP_MODE,
     DP_POWER,
-    DP_THEME,
-    EFFECT_MUSIC,
     MODE_COLOUR,
-    MODE_MUSIC,
-    MODE_SCENE,
-    THEME_NAMES,
-    THEMES,
     Colour,
     to_ha_brightness,
     to_tuya_brightness,
@@ -67,11 +61,11 @@ class BleProjectorLight(BleEntity, LightEntity):
     _attr_color_mode = ColorMode.RGB
     _attr_supported_color_modes = {ColorMode.RGB}
     _attr_supported_features = LightEntityFeature.EFFECT
-    _attr_effect_list = list(SCENE_IDS)
 
     def __init__(self, coordinator: BleCoordinator) -> None:
         """Initialise the light."""
         super().__init__(coordinator, "light")
+        self._attr_effect_list = coordinator.scene_names
 
     @property
     def is_on(self) -> bool:
@@ -92,10 +86,14 @@ class BleProjectorLight(BleEntity, LightEntity):
     @property
     def effect(self) -> str | None:
         """Return the running scene."""
-        return SCENES.get(self.state_data.scene or 0)
+        return self.coordinator.current_scene()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on."""
+        effect = kwargs.get("effect")
+        if effect and effect not in SCENE_IDS:
+            await self.coordinator.async_select_scene(effect)
+            return
         brightness = kwargs.get("brightness")
         await self.coordinator.async_apply(
             self.projector.turn_on(
@@ -124,9 +122,9 @@ class WifiProjectorLight(WifiEntity, LightEntity):
             self._attr_supported_color_modes = {ColorMode.HS, ColorMode.WHITE}
         else:
             self._attr_supported_color_modes = {ColorMode.HS}
-        if DP_MODE in coordinator.data:
+        if names := coordinator.scene_names:
             self._attr_supported_features = LightEntityFeature.EFFECT
-            self._attr_effect_list = [*THEMES, EFFECT_MUSIC]
+            self._attr_effect_list = names
 
     @property
     def _colour(self) -> Colour | None:
@@ -159,28 +157,19 @@ class WifiProjectorLight(WifiEntity, LightEntity):
 
     @property
     def effect(self) -> str | None:
-        """Return the running theme."""
-        mode = self.dp(DP_MODE)
-        if mode == MODE_MUSIC:
-            return EFFECT_MUSIC
-        if mode == MODE_SCENE:
-            # The light only reports the theme when it changes, so this is
-            # unknown until one is picked while Home Assistant is connected.
-            return THEME_NAMES.get(self.dp(DP_THEME))
-        return None
+        """Return the running theme or saved scene."""
+        return self.coordinator.current_scene()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on."""
+        if effect := kwargs.get("effect"):
+            await self.coordinator.async_select_scene(effect)
+            return
         values: dict[str, Any] = {DP_POWER: True}
-        effect = kwargs.get("effect")
         hs_color = kwargs.get("hs_color")
         white = kwargs.get("white")
         brightness = kwargs.get("brightness")
-        if effect == EFFECT_MUSIC:
-            values[DP_MODE] = MODE_MUSIC
-        elif effect in THEMES:
-            values |= {DP_MODE: MODE_SCENE, DP_THEME: THEMES[effect]}
-        elif hs_color or white is not None or brightness is not None:
+        if hs_color or white is not None or brightness is not None:
             current = self._colour or Colour(0, 0, 255)
             hue, saturation = hs_color or (current.hue, current.saturation)
             colour = Colour(hue, saturation, white or brightness or current.brightness)

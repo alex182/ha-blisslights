@@ -13,7 +13,9 @@
       "pick_bluetooth": {
         "title": "Choose your projector",
         "description": "Close the Blisslights app first: the projector accepts one connection at a time.",
-        "data": { "address": "Projector" }
+        "data": {
+          "address": "Projector"
+        }
       },
       "bluetooth_login": {
         "title": "Connect over Bluetooth",
@@ -26,16 +28,22 @@
       "tuya_app": {
         "title": "Smart Life account",
         "description": "Add the light to the Smart Life or Tuya Smart app first; a BlissHome account does not work here. In that app, open Me, then the settings gear, then Account and Security, and copy the User Code.",
-        "data": { "user_code": "User code" }
+        "data": {
+          "user_code": "User code"
+        }
       },
       "tuya_scan": {
         "title": "Scan with the app",
         "description": "Scan this code with the Smart Life or Tuya Smart app and confirm there. Then select Submit.",
-        "data": { "qr": "QR code" }
+        "data": {
+          "qr": "QR code"
+        }
       },
       "tuya_device": {
         "title": "Choose your light",
-        "data": { "device_id": "Light" }
+        "data": {
+          "device_id": "Light"
+        }
       },
       "wifi_manual": {
         "title": "Connect over Wi-Fi",
@@ -73,19 +81,113 @@
     }
   },
   "entity": {
-    "light": { "laser": { "name": "Laser stars" } },
+    "light": {
+      "laser": {
+        "name": "Laser stars"
+      }
+    },
     "number": {
-      "rotation_speed": { "name": "Rotation speed" },
-      "timer": { "name": "Timer" }
+      "rotation_speed": {
+        "name": "Rotation speed"
+      },
+      "timer": {
+        "name": "Timer"
+      },
+      "red": {
+        "name": "Red"
+      },
+      "green": {
+        "name": "Green"
+      },
+      "blue": {
+        "name": "Blue"
+      },
+      "laser_brightness": {
+        "name": "Laser brightness"
+      },
+      "fading_speed": {
+        "name": "Fading speed"
+      }
     },
     "select": {
-      "scene": { "name": "Scene" },
-      "theme": { "name": "Theme" }
+      "scene": {
+        "name": "Scene"
+      },
+      "theme": {
+        "name": "Theme"
+      }
     },
     "switch": {
-      "fading": { "name": "Fading" },
-      "laser": { "name": "Laser stars" },
-      "rotation": { "name": "Rotation" }
+      "fading": {
+        "name": "Fading"
+      },
+      "laser": {
+        "name": "Laser stars"
+      },
+      "rotation": {
+        "name": "Rotation"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Your scenes",
+        "menu_options": {
+          "add_current": "Save what the light shows now",
+          "add_manual": "Build a scene",
+          "delete": "Delete scenes"
+        }
+      },
+      "add_current": {
+        "title": "Save current look",
+        "description": "Saves the colour, lasers, rotation, brightness and fading as they are now.",
+        "data": {
+          "name": "Scene name"
+        }
+      },
+      "add_manual": {
+        "title": "Build a scene",
+        "description": "Starts from what the light shows now. A colour or laser at 0% is off.",
+        "data": {
+          "name": "Scene name",
+          "red": "Red",
+          "green": "Green",
+          "blue": "Blue",
+          "laser": "Laser stars",
+          "rotation": "Rotation",
+          "level": "Overall brightness",
+          "fading_speed": "Fading speed (0% = off)",
+          "colour": "Colour",
+          "brightness": "Colour brightness",
+          "laser_brightness": "Laser brightness",
+          "rotation_speed": "Rotation speed"
+        }
+      },
+      "delete": {
+        "title": "Delete scenes",
+        "data": {
+          "scenes": "Scenes to delete"
+        }
+      }
+    },
+    "error": {
+      "name_missing": "Enter a name.",
+      "name_taken": "A scene with this name already exists.",
+      "nothing_lit": "Turn on at least one colour or the laser."
+    },
+    "abort": {
+      "light_off": "Turn the light on first, then save it.",
+      "not_loaded": "The light isn't connected right now. Try again once it is."
+    }
+  },
+  "selector": {
+    "level": {
+      "options": {
+        "1": "Low",
+        "2": "Medium",
+        "3": "High"
+      }
     }
   }
 }

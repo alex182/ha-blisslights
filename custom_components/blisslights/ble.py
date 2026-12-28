@@ -48,7 +48,6 @@ SCENES: dict[int, str] = {
     6: "Space",
     8: "Sunrise",
     9: "RGB auto",
-    **{slot: f"DIY {slot - 9}" for slot in range(10, 20)},
 }
 SCENE_IDS = {name: scene for scene, name in SCENES.items()}
 
@@ -455,23 +454,34 @@ class SkyLite:
 
     async def set_laser(self, on: bool) -> BleState:
         """Turn the laser stars on or off."""
+        return await self.adjust(laser=self._last_laser if on else 0)
+
+    async def set_fading(self, on: bool) -> BleState:
+        """Turn fading (breathing) on or off."""
+        return await self.adjust(fade=self._last_fade if on else 0)
+
+    async def adjust(self, **changes: int) -> BleState:
+        """Change some channels (0-255 each) while lit, keeping the rest."""
         async with self._lock:
-            channels = await self._read_lit()
-            channels = replace(channels, laser=self._last_laser if on else 0)
+            channels = replace(await self._read_lit(), **changes)
+            self.trace.event("Adjust %s", changes)
             if not channels.lit:
                 raise BlissBleOffError(
-                    "The stars are the only thing lit; turn the projector off instead"
+                    "That would leave nothing lit; turn the projector off instead"
                 )
             await self._send_manual(channels)
             return self._state(channels)
 
-    async def set_fading(self, on: bool) -> BleState:
-        """Turn fading (breathing) on or off."""
+    async def apply_channels(self, target: Channels) -> BleState:
+        """Show exactly these channels, turning the projector on if needed."""
         async with self._lock:
-            channels = await self._read_lit()
-            channels = replace(channels, fade=self._last_fade if on else 0)
-            await self._send_manual(channels)
-            return self._state(channels)
+            self.trace.event("Apply %s", target)
+            current = await self._read_channels() or Channels()
+            if not current.lit:
+                await self._session.command(bytes((CMD_SCENE, 1, 1)))
+                await self._wait_until_lit()
+            await self._send_manual(target)
+            return self._state(target)
 
     def _state(self, channels: Channels) -> BleState:
         if channels.lit:

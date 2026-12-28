@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import asdict
 import logging
 import re
 from typing import Any
@@ -13,11 +14,26 @@ from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_discovered_service_info,
 )
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_ADDRESS, CONF_HOST
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.const import CONF_ADDRESS, CONF_HOST, CONF_NAME
+from homeassistant.core import callback
 from homeassistant.helpers import selector
+from homeassistant.util.color import color_RGB_to_hs, color_hs_to_RGB
 
-from .ble import BlissBleAuthError, BlissBleError, SkyLite, TelinkSession
+from .ble import (
+    MAX_LEVEL,
+    SCENE_IDS,
+    BlissBleAuthError,
+    BlissBleError,
+    Channels,
+    SkyLite,
+    TelinkSession,
+)
 from .const import (
     CONF_CONNECTION,
     CONF_DEVICE_ID,
@@ -35,7 +51,23 @@ from .const import (
 from .coordinator import ble_connector
 from .telink import VENDOR_ID
 from .tuya_cloud import TuyaLoginError, fetch_devices, request_qr_code
-from .wifi import KNOWN_PRODUCTS, BlissWifiAuthError, BlissWifiError, probe
+from .scenes import CONF_SCENES, CustomScene, load, to_byte, to_percent
+from .wifi import (
+    DP_COLOUR,
+    DP_COLOUR_MODE,
+    DP_LASER,
+    DP_LASER_BRIGHTNESS,
+    DP_ROTATION,
+    DP_ROTATION_SPEED,
+    EFFECT_MUSIC,
+    KNOWN_PRODUCTS,
+    THEMES,
+    BlissWifiAuthError,
+    BlissWifiError,
+    Colour,
+    probe,
+    to_tuya_brightness,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +82,12 @@ class BlissLightsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up a projector."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> BlissOptionsFlow:
+        """Return the scene editor."""
+        return BlissOptionsFlow()
 
     def __init__(self) -> None:
         """Initialise the flow."""
@@ -369,3 +407,233 @@ _WIFI_RECONFIGURE_SCHEMA = vol.Schema(
 _WIFI_SCHEMA = vol.Schema({vol.Required(CONF_DEVICE_ID): str}).extend(
     _WIFI_RECONFIGURE_SCHEMA.schema
 )
+
+
+# ---------------------------------------------------------------- Scenes
+
+_PERCENT = selector.NumberSelector(
+    selector.NumberSelectorConfig(
+        min=0, max=100, step=1, unit_of_measurement="%",
+        mode=selector.NumberSelectorMode.SLIDER,
+    )
+)
+_PERCENT_FROM_1 = selector.NumberSelector(
+    selector.NumberSelectorConfig(
+        min=1, max=100, step=1, unit_of_measurement="%",
+        mode=selector.NumberSelectorMode.SLIDER,
+    )
+)
+_LEVEL = selector.SelectSelector(
+    selector.SelectSelectorConfig(
+        options=[str(level) for level in range(1, MAX_LEVEL + 1)],
+        translation_key="level",
+    )
+)
+_NAME = {vol.Required(CONF_NAME): selector.TextSelector()}
+
+_BLE_SCENE_SCHEMA = vol.Schema(
+    {
+        **_NAME,
+        vol.Required("red"): _PERCENT,
+        vol.Required("green"): _PERCENT,
+        vol.Required("blue"): _PERCENT,
+        vol.Required("laser"): _PERCENT,
+        vol.Required("rotation"): selector.BooleanSelector(),
+        vol.Required("level"): _LEVEL,
+        vol.Required("fading_speed"): _PERCENT,
+    }
+)
+_BLE_DEFAULTS = Channels(0, 0, 255, 255, 255, MAX_LEVEL, 0)
+
+
+def _ble_form_values(channels: Channels) -> dict[str, Any]:
+    return {
+        "red": to_percent(channels.red),
+        "green": to_percent(channels.green),
+        "blue": to_percent(channels.blue),
+        "laser": to_percent(channels.laser),
+        "rotation": bool(channels.motor),
+        "level": str(min(max(channels.level, 1), MAX_LEVEL)),
+        "fading_speed": to_percent(channels.fade),
+    }
+
+
+def _ble_scene_values(user_input: Mapping[str, Any]) -> Channels:
+    return Channels(
+        red=to_byte(user_input["red"]),
+        green=to_byte(user_input["green"]),
+        blue=to_byte(user_input["blue"]),
+        laser=to_byte(user_input["laser"]),
+        motor=255 if user_input["rotation"] else 0,
+        level=int(user_input["level"]),
+        fade=to_byte(user_input["fading_speed"]),
+    )
+
+
+def _wifi_scene_schema(data: Mapping[str, Any]) -> vol.Schema:
+    fields: dict[Any, Any] = dict(_NAME)
+    if DP_COLOUR in data:
+        fields[vol.Required("colour")] = selector.ColorRGBSelector()
+        fields[vol.Required("brightness")] = _PERCENT_FROM_1
+    if DP_LASER in data:
+        fields[vol.Required("laser")] = selector.BooleanSelector()
+    if DP_LASER_BRIGHTNESS in data:
+        fields[vol.Required("laser_brightness")] = _PERCENT_FROM_1
+    if DP_ROTATION in data:
+        fields[vol.Required("rotation")] = selector.BooleanSelector()
+    if DP_ROTATION_SPEED in data:
+        fields[vol.Required("rotation_speed")] = _PERCENT
+    return vol.Schema(fields)
+
+
+def _wifi_form_values(data: Mapping[str, Any]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    if colour := Colour.decode(data.get(DP_COLOUR)):
+        values["colour"] = list(color_hs_to_RGB(colour.hue, colour.saturation))
+        values["brightness"] = max(1, to_percent(colour.brightness))
+    if isinstance(laser := data.get(DP_LASER_BRIGHTNESS), int):
+        values["laser_brightness"] = max(1, round(laser / 10))
+    for key, point in (("laser", DP_LASER), ("rotation", DP_ROTATION)):
+        if point in data:
+            values[key] = bool(data[point])
+    if isinstance(speed := data.get(DP_ROTATION_SPEED), int):
+        values["rotation_speed"] = speed
+    return values
+
+
+def _wifi_scene_values(user_input: Mapping[str, Any]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    if "colour" in user_input:
+        hue, saturation = color_RGB_to_hs(*user_input["colour"])
+        brightness = max(1, to_byte(user_input["brightness"]))
+        values[DP_COLOUR] = Colour(hue, saturation, brightness).encode()
+        values[DP_COLOUR_MODE] = True
+    if "laser" in user_input:
+        values[DP_LASER] = user_input["laser"]
+    if "laser_brightness" in user_input:
+        values[DP_LASER_BRIGHTNESS] = to_tuya_brightness(
+            to_byte(user_input["laser_brightness"])
+        )
+    if "rotation" in user_input:
+        values[DP_ROTATION] = user_input["rotation"]
+    if "rotation_speed" in user_input:
+        values[DP_ROTATION_SPEED] = int(user_input["rotation_speed"])
+    return values
+
+
+class BlissOptionsFlow(OptionsFlow):
+    """Save, build and delete your own scenes."""
+
+    @property
+    def _is_ble(self) -> bool:
+        return self.config_entry.data[CONF_CONNECTION] == CONNECTION_BLUETOOTH
+
+    @property
+    def _scenes(self) -> list[CustomScene]:
+        return load(self.config_entry.options)
+
+    def _coordinator(self) -> Any:
+        return getattr(self.config_entry, "runtime_data", None)
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose what to do."""
+        options = ["add_current", "add_manual"]
+        if self._scenes:
+            options.append("delete")
+        return self.async_show_menu(step_id="init", menu_options=options)
+
+    def _check_name(self, name: str) -> str | None:
+        name = name.strip()
+        if not name:
+            return "name_missing"
+        builtin = SCENE_IDS if self._is_ble else [*THEMES, EFFECT_MUSIC]
+        taken = {*builtin, *(scene.name for scene in self._scenes)}
+        if name.casefold() in {item.casefold() for item in taken}:
+            return "name_taken"
+        return None
+
+    def _save(self, scenes: list[CustomScene]) -> ConfigFlowResult:
+        return self.async_create_entry(
+            data={
+                **self.config_entry.options,
+                CONF_SCENES: [scene.as_dict() for scene in scenes],
+            }
+        )
+
+    async def async_step_add_current(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Save what the light shows now."""
+        if (coordinator := self._coordinator()) is None:
+            return self.async_abort(reason="not_loaded")
+        if (values := coordinator.capture_scene()) is None:
+            return self.async_abort(reason="light_off")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if error := self._check_name(user_input[CONF_NAME]):
+                errors[CONF_NAME] = error
+            else:
+                scene = CustomScene(user_input[CONF_NAME].strip(), values)
+                return self._save([*self._scenes, scene])
+        return self.async_show_form(
+            step_id="add_current", data_schema=vol.Schema(_NAME), errors=errors
+        )
+
+    async def async_step_add_manual(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Build a scene with sliders."""
+        coordinator = self._coordinator()
+        if coordinator is None:
+            return self.async_abort(reason="not_loaded")
+        if self._is_ble:
+            schema = _BLE_SCENE_SCHEMA
+            state = coordinator.data
+            lit = state is not None and state.channels.lit
+            suggested = _ble_form_values(state.channels if lit else _BLE_DEFAULTS)
+        else:
+            schema = _wifi_scene_schema(coordinator.data)
+            suggested = _wifi_form_values(coordinator.data)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if error := self._check_name(user_input[CONF_NAME]):
+                errors[CONF_NAME] = error
+            elif self._is_ble:
+                channels = _ble_scene_values(user_input)
+                if not channels.lit:
+                    errors["base"] = "nothing_lit"
+                else:
+                    values: dict[str, Any] = asdict(channels)
+            else:
+                values = _wifi_scene_values(user_input)
+            if not errors:
+                scene = CustomScene(user_input[CONF_NAME].strip(), values)
+                return self._save([*self._scenes, scene])
+        return self.async_show_form(
+            step_id="add_manual",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, user_input or suggested
+            ),
+            errors=errors,
+        )
+
+    async def async_step_delete(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Delete scenes."""
+        names = [scene.name for scene in self._scenes]
+        if user_input is not None:
+            remove = set(user_input["scenes"])
+            return self._save([s for s in self._scenes if s.name not in remove])
+        return self.async_show_form(
+            step_id="delete",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("scenes"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(options=names, multiple=True)
+                    )
+                }
+            ),
+        )
