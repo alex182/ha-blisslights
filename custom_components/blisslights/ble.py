@@ -415,6 +415,11 @@ class SkyLite:
         return self._last_lit or FALLBACK_CHANNELS
 
     async def _send_manual(self, channels: Channels) -> None:
+        if self._scene is None:
+            # Learn which scene this replaces, so it isn't shown as running.
+            prefix = bytes((CMD_QUERY, QUERY_CONFIG))
+            if config := await self._session.query(prefix, prefix):
+                self._scene = config[7]
         await self._session.command(channels.command())
         self._stale_scene = self._scene
 
